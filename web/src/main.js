@@ -26,7 +26,7 @@ let projects=store.get("cf.projects",[]);
 let snippets=store.get("cf.snippets",[]);
 let runs=store.get("cf.runs",[]);
 let settings=Object.assign({theme:"system",fontSize:14},store.get("cf.settings",{}));
-let view="home", current=null, editor=null, blankValues=[], extraBlanks=0, outputState=null;
+let view="home", current=null, editor=null, blankValues=[], extraBlanks=0, outputState=null, running=false;
 const saveAll=()=>{store.set("cf.projects",projects);store.set("cf.snippets",snippets);store.set("cf.runs",runs);store.set("cf.settings",settings);};
 function applyTheme(){const dark=settings.theme==="dark"||(settings.theme==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=dark?"dark":"light";document.documentElement.style.setProperty("--code-size",settings.fontSize+"px");return dark;}
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change",()=>{applyTheme();render();});
@@ -65,7 +65,7 @@ function settingsView(){const seg=(val,label,ic)=>`<button data-theme="${val}" c
  <div class="seg" style="margin:12px 0 6px">${seg("light","Light")}${seg("dark","Dark")}${seg("system","System")}</div>
  <div class="setrow"><div><div class="lab">Editor font size</div><div class="desc">${settings.fontSize}px</div></div>
  <div style="display:flex;gap:8px"><button class="chipbtn" id="fontMinus">A−</button><button class="chipbtn" id="fontPlus">A+</button></div></div>
- <div class="setrow" style="border:none"><div><div class="lab">About</div><div class="desc">CodeFlow 1.1 · ${projects.length} projects · ${runs.length} runs on this device</div></div></div>
+ <div class="setrow" style="border:none"><div><div class="lab">About</div><div class="desc">CodeFlow 1.2 · ${projects.length} projects · ${runs.length} runs on this device</div></div></div>
  </div>
  <p class="note">Code runs on public execution sandboxes (Wandbox / Judge0 / Piston). Never paste passwords, API keys, or secrets into code you run.</p>
  </main>${bottomNav()}`;}
@@ -169,8 +169,11 @@ async function postJSON(url,body,timeout=60000){
 }
 async function runWandbox(L,code,stdin){
  const d=await postJSON("https://wandbox.org/api/compile.json",{compiler:L.compiler,code,stdin,save:false});
- const text=[d.compiler_error,d.compiler_message,d.program_error,d.program_message,d.program_output].filter(Boolean).join("");
- return {text:text||d.program_output||"",exit:d.status};
+ // Wandbox *_message fields already combine stdout+stderr, so adding
+ // *_output / *_error as well printed everything twice. Prefer *_message.
+ const compiler=d.compiler_message||d.compiler_error||"";
+ const program=d.program_message||[d.program_output,d.program_error].filter(Boolean).join("");
+ return {text:[compiler,program].filter(Boolean).join(""),exit:d.status};
 }
 async function runJudge0(L,code,stdin){
  const d=await postJSON("https://ce.judge0.com/submissions?base64_encoded=false&wait=true",{language_id:L.judge0,source_code:code,stdin},90000);
@@ -183,6 +186,7 @@ async function runPiston(lang,L,code,stdin){
  return {text,exit:d.run?.code};
 }
 async function runCurrent(){
+ if(running)return;
  const p=current,L=LANGS[p.lang];const btn=$("#runBtn");
  if(L.preview){const doc=p.lang==="css"?`<!DOCTYPE html><html><head><meta charset="utf-8"><style>${p.code}</style></head><body><h1>Hello from CodeFlow</h1><p>Your coding workspace.</p></body></html>`:p.code;
   outputState={preview:doc};renderOutput();return;}
@@ -191,7 +195,7 @@ async function runCurrent(){
  if(needed&&values.some(v=>v==="")){outputState={text:outputState?.text??null,warn:"Fill every underlined blank first — or add values, then Run."};renderOutput();
   const first=[...document.querySelectorAll(".inputblank input")].find(i=>!i.value.trim());first?.focus();return;}
  const stdin=values.join("\n")+(values.length?"\n":"");
- btn.disabled=true;btn.textContent="Running…";
+ running=true;btn.disabled=true;btn.textContent="Running…";
  outputState={text:"",status:`<span>Compiling and running on ${L.judge0?"Judge0":"Wandbox"}…</span>`};renderOutput();
  const t0=performance.now();
  try{
@@ -204,7 +208,7 @@ async function runCurrent(){
   runs.unshift({lang:p.lang,at:Date.now(),ok});runs=runs.slice(0,100);saveAll();
  }catch(e){
   outputState={text:"",status:`<span class="err">Backend down or no internet.</span><span>${esc(e.message||e)}</span><span>Check your connection and tap Run again.</span>`};
- }finally{btn.disabled=false;btn.innerHTML=`${icon(Play,15)}Run`;renderOutput();}
+ }finally{running=false;btn.disabled=false;btn.innerHTML=`${icon(Play,15)}Run`;renderOutput();}
 }
 
 /* ---------- sheets / toast ---------- */
