@@ -1,0 +1,7 @@
+*.apk
+*.keystore
+build/
+dist/
+assets/
+res/
+web/node_modules/
