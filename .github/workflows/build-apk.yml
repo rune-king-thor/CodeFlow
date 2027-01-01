@@ -1,0 +1,72 @@
+name: Build CodeFlow APK
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install icon renderer
+        run: sudo apt-get update && sudo apt-get install -y librsvg2-bin
+
+      - name: Bundle the IDE web assets
+        working-directory: web
+        run: |
+          npm ci
+          node build-web.mjs
+
+      - name: Install Android SDK 34
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Compile the APK
+        run: bash build.sh
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CodeFlow-APK
+          path: dist/CodeFlow.apk
+
+      - name: Publish APK to the latest release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest > /dev/null 2>&1 || \
+            gh release create latest --prerelease \
+              --title "CodeFlow latest build" \
+              --notes "APK compiled by GitHub Actions from the source on main. Debug-signed for sideloading."
+          gh release upload latest dist/CodeFlow.apk --clobber
+
+      - name: Publish APK to the tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" \
+              --title "CodeFlow $GITHUB_REF_NAME" \
+              --notes "APK compiled by GitHub Actions from the tagged source. Debug-signed for sideloading."
+          gh release upload "$GITHUB_REF_NAME" dist/CodeFlow.apk --clobber
